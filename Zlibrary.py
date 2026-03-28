@@ -1,14 +1,15 @@
 import requests
 from typing import Union, Dict
+from zlibrary.exceptions import AuthenticationError, APIError
 
 class Zlibrary:
 
     def __init__(self, email: str = None, password: str = None, remix_userid: Union[int, str] = None, remix_userkey: str = None):
-        self.__email: str
-        self.__name: str
-        self.__kindle_email: str
-        self.__remix_userid: Union[int, str]
-        self.__remix_userkey: str
+        self.__email: str = None
+        self.__name: str = None
+        self.__kindle_email: str = None
+        self.__remix_userid: Union[int, str] = None
+        self.__remix_userkey: str = None
         self.__domain = "https://singlelogin.se"
         self.__downloadDomains = ["zlibrary-in.se", "zlibrary-africa.se"]
         self.__logged = False
@@ -20,7 +21,7 @@ class Zlibrary:
             'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
         }
         self.__cookies = {
-            "siteLanguageV2": "en",
+            "siteLanguageV2": "zh",
         }
 
         if email is not None and password is not None:
@@ -60,33 +61,34 @@ class Zlibrary:
     def loginWithToken(self, remix_userid: Union[int, str], remix_userkey: str) -> Dict[str, str]:
         return self.__checkIDandKey(remix_userid, remix_userkey)
 
-    def __makePostRequest(self, url: str, data: dict = {}, override=False) -> Dict[str, str]:
-        if not self.__logged and override is False:
-            print("Not logged in")
-            return
-        response = requests.post(
+    def __makeRequest(self, method: str, url: str, require_auth: bool = True, **kwargs) -> Dict[str, str]:
+        """Make an HTTP request with common error handling."""
+        if require_auth and not self.__logged:
+            raise AuthenticationError("Not logged in")
+        # Merge cookies: use provided cookies if any, otherwise use instance cookies
+        if 'cookies' in kwargs:
+            kwargs['cookies'] = {**self.__cookies, **kwargs['cookies']}
+        else:
+            kwargs['cookies'] = self.__cookies
+        response = requests.request(
+            method,
             self.__domain + url,
-            data=data,
-            cookies=self.__cookies,
             headers=self.__headers,
+            **kwargs
         ).json()
         if not response["success"]:
-            print(response["error"])
+            raise APIError(response["error"], response)
         return response
 
+    def __makePostRequest(self, url: str, data: dict = {}, override=False) -> Dict[str, str]:
+        return self.__makeRequest('POST', url, require_auth=not override, data=data)
+
     def __makeGetRequest(self, url: str, params: dict = {}, cookies=None) -> Dict[str, str]:
-        if not self.__logged and cookies is None:
-            print("Not logged in")
-            return
-        response = requests.get(
-            self.__domain + url,
-            params=params,
-            cookies=self.__cookies if cookies is None else cookies,
-            headers=self.__headers,
-        ).json()
-        if not response["success"]:
-            print(response["error"])
-        return response
+        require_auth = cookies is None
+        request_kwargs = {'params': params}
+        if cookies is not None:
+            request_kwargs['cookies'] = cookies
+        return self.__makeRequest('GET', url, require_auth=require_auth, **request_kwargs)
 
     def getProfile(self) -> Dict[str, str]:
         return self.__makeGetRequest('/eapi/user/profile')
@@ -192,6 +194,10 @@ class Zlibrary:
                                                          "extensions": extensions, "order": order,
                                                          "page": page, "limit": limit,
                                                          }.items() if v is not None})
+    
+    '''
+    https://zh.zlibrary-asia.se/booklists?searchQuery=&languages%5B%5D=chinese&order=popular
+    '''
 
     def __getImageData(self, url: str) -> requests.Response.content:
         path = url.split("books")[-1]
